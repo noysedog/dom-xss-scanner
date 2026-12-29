@@ -1,0 +1,46 @@
+# Parte solo quando si pubblica un tag di versione, per esempio v3.0.1.
+name: Release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+
+permissions:
+  contents: write   # serve solo a creare la release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Controlla che il tag corrisponda al manifest
+        run: |
+          version=$(jq -r .version manifest.json)
+          if [ "$TAG" != "v$version" ]; then
+            echo "::error::Il tag è $TAG ma manifest.json indica $version"
+            exit 1
+          fi
+
+      - name: Test
+        run: node --test test/*.test.js
+
+      - name: Crea il pacchetto
+        run: scripts/build.sh
+
+      - name: Pubblica la release
+        run: |
+          # Le note della release sono il messaggio del tag.
+          gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object | select(.type == "tag") | .sha' > tag-sha
+          if [ -s tag-sha ]; then
+            gh api "repos/$GITHUB_REPOSITORY/git/tags/$(cat tag-sha)" --jq .message > notes.md
+          else
+            echo "Versione $TAG" > notes.md
+          fi
+          gh release create "$TAG" dist/*.xpi --verify-tag --title "DOM XSS Scanner ${TAG#v}" --notes-file notes.md

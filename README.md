@@ -6,9 +6,9 @@ Pannello DevTools per trovare e verificare DOM XSS durante i test di sicurezza a
 
 ## Installazione
 
-1. Crea il pacchetto: `scripts/build.sh`
+1. Scarica il file `.xpi` dall'[ultima release](https://github.com/noysedog/dom-xss-scanner/releases/latest), oppure crealo con `scripts/build.sh`.
 2. In Foxhound apri `about:addons`, poi ingranaggio > "Installa componente aggiuntivo da file".
-3. Scegli il file `.xpi` nella cartella `dist/`.
+3. Scegli il file `.xpi`.
 
 Il plugin resta installato anche dopo il riavvio. Per aggiornarlo installa il nuovo `.xpi` sopra il precedente.
 
@@ -23,9 +23,16 @@ La verifica ricarica la pagina e invia richieste al sito. Parte solo quando la c
 ## Test
 
 ```
-node --test test/
+node --test test/*.test.js
 FOXHOUND=/percorso/foxhound test/run.py
 ```
+
+## Pubblicare una versione
+
+1. Aggiorna `version` in `manifest.json` e fai commit e push.
+2. `git tag -a v3.0.1 -m "Note della versione"` e poi `git push origin v3.0.1`.
+
+GitHub Actions esegue i test, crea il pacchetto e pubblica la release con le note del tag.
 
 ## Licenza
 
