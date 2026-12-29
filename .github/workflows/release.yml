@@ -36,10 +36,10 @@ jobs:
 
       - name: Pubblica la release
         run: |
-          # Le note della release sono il messaggio del tag.
+          # Le note della release sono il messaggio del tag, senza l'eventuale firma.
           gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$TAG" --jq '.object | select(.type == "tag") | .sha' > tag-sha
           if [ -s tag-sha ]; then
-            gh api "repos/$GITHUB_REPOSITORY/git/tags/$(cat tag-sha)" --jq .message > notes.md
+            gh api "repos/$GITHUB_REPOSITORY/git/tags/$(cat tag-sha)" --jq .message | sed '/^-----BEGIN .* SIGNATURE-----$/,$d' > notes.md
           else
             echo "Versione $TAG" > notes.md
           fi
