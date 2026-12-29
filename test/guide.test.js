@@ -5,7 +5,7 @@ const { next, at } = require('../core/guide.js');
 
 const state = (x) => ({ status: 'ok', restored: false, verifying: null, pageVerified: false, flows: [], ...x });
 const ui = (x) => ({ listOpen: false, opened: new Set(), copied: new Set(), marked: new Set(), ...x });
-const cand = { id: 'f1', verdict: 'candidate', verifiable: true, tried: false, source: 'location.hash' };
+const cand = { id: 'f1', verdict: 'candidate', verifiable: true, tried: false, source: 'location.hash', where: { url: 'https://t/js/app.js?v=2', line: 212 }, steps: [] };
 const conf = { ...cand, id: 'f2', verdict: 'confirmed', tried: true };
 
 const CASES = [
@@ -34,6 +34,13 @@ test('Guida: ogni fase si può riaprire', () => {
   assert.equal(at(2, s, ui()).target, 'candidates');
   assert.deepEqual([2, 3, 4].map((p) => at(p, state(), ui()).phase), [2, 3, 4]);
   assert.equal(at(4, state(), ui()).target, null);
+});
+test('Guida: la lettura indica file, riga e che cosa cercare', () => {
+  const text = next(state({ flows: [conf] }), ui()).text;
+  assert.match(text, /"app\.js" e vai alla riga 212/);
+  assert.match(text, /if o un replace/);
+  assert.equal(at(3, state({ flows: [conf] }), ui()).text, text);
+  assert.doesNotMatch(next(state({ flows: [{ ...conf, where: { url: '', line: 0 } }] }), ui()).text, /Debugger/);
 });
 test('Guida: caso manuale con istruzioni proprie', () => {
   const f = { ...cand, source: 'window.name', verifiable: false };

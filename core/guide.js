@@ -27,6 +27,19 @@
     return MANUAL[f.source] || 'La pagina trasforma o convalida il valore. Leggi il percorso e adatta il valore a mano.';
   }
 
+  const Report = typeof module !== 'undefined' && module.exports ? require('./report.js') : root.DXSReport;
+
+  // Dice file e riga precisi, e che cosa guardare una volta arrivati lì.
+  function readHint(f) {
+    const at = Report.caller(f) || (f.where.url ? f.where.url.replace(/[?#].*$/, '') + ':' + f.where.line : '');
+    const m = /([^/]*):(\d+)$/.exec(at);
+    const where = m
+      ? 'Poi apri la scheda Debugger, premi Ctrl+P, cerca il file "' + (m[1] || '(index)') + '" e vai alla riga ' + m[2] + ': lì il valore entra nella pagina. '
+      : '';
+    return 'Clicca "Percorso" per vedere da dove passa il valore. ' + where +
+      'Leggi il codice vicino: un if o un replace potrebbe bloccare un payload vero anche se il marcatore è passato.';
+  }
+
   const PHASES = ['Prepara', 'Raccogli', 'Verifica', 'Analizza', 'Riporta'];
   const step = (phase, target, title, text) => ({ phase: phase, phases: PHASES, target: target, title: title, text: text });
 
@@ -43,7 +56,7 @@
 
     const confirmed = s.flows.filter((f) => f.verdict === 'confirmed');
     const unread = confirmed.find((f) => !ui.opened.has(f.id));
-    if (unread) return step(3, 'path:' + unread.id, 'Leggi il percorso', 'Mostra ogni passaggio dal valore al sink. Apri la riga indicata nel Debugger e cerca controlli che il marcatore non attiva.');
+    if (unread) return step(3, 'path:' + unread.id, 'Leggi il percorso', readHint(unread));
     const uncopied = confirmed.find((f) => !ui.copied.has(f.id));
     if (uncopied) return step(4, 'copy:' + uncopied.id, 'Copia il report', 'Contiene indirizzo, percorso e caratteri passati. Prima di segnalare, dimostra l\'esecuzione con un payload adatto al contesto: una CSP potrebbe bloccarla.');
 
@@ -79,7 +92,7 @@
       if (confirmed.length) return step(2, 'verify:' + confirmed[0].id, 'Ripeti la verifica', 'Controlla che il flusso si confermi ancora.');
     }
     if (phase === 3) {
-      if (confirmed.length) return step(3, 'path:' + confirmed[0].id, 'Leggi il percorso', 'Mostra ogni passaggio dal valore al sink. Apri la riga indicata nel Debugger.');
+      if (confirmed.length) return step(3, 'path:' + confirmed[0].id, 'Leggi il percorso', readHint(confirmed[0]));
       if (others.length) return ui.listOpen ? step(3, 'path:' + others[0].id, 'Leggi il percorso', manualHint(others[0])) : open;
     }
     if (phase === 4) {
