@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<title>Laboratorio DOM XSS (volutamente vulnerabile)</title>
+</head>
+<body>
+<h1>Laboratorio DOM XSS</h1>
+<p>Pagina di prova per l'estensione: contiene sink vulnerabili apposta. Servila in locale
+(<code>python3 -m http.server 8000</code>) e aprila come
+<code>http://localhost:8000/test/lab.html?name=Mario&amp;t=1#benvenuto</code>.</p>
+
+<p id="hash-out"></p>
+<p id="q-out"></p>
+<p id="msg-out"></p>
+<p id="safe-out"></p>
+<button id="send">Invia postMessage</button>
+
+<script>
+  var p = new URLSearchParams(location.search);
+
+  // 1) hash -> innerHTML (atteso: finding alto)
+  document.getElementById('hash-out').innerHTML = 'Hash: ' + decodeURIComponent(location.hash.slice(1));
+
+  // 2) query -> insertAdjacentHTML (atteso: finding alto)
+  document.getElementById('q-out').insertAdjacentHTML('beforeend', 'Ciao ' + (p.get('name') || 'ospite'));
+
+  // 3) postMessage -> innerHTML (atteso: finding alto con sorgente postMessage)
+  addEventListener('message', function (e) {
+    document.getElementById('msg-out').innerHTML = e.data;
+  });
+  document.getElementById('send').addEventListener('click', function () {
+    postMessage('<b>messaggio</b>', '*');
+  });
+
+  // 4) query -> setTimeout con stringa (atteso: finding critico)
+  if (p.get('t')) setTimeout('console.log("t=' + p.get('t') + '")', 10);
+
+  // 5) uso sicuro: textContent (atteso: nessun finding)
+  document.getElementById('safe-out').textContent = p.get('name') || '';
+</script>
+</body>
+</html>

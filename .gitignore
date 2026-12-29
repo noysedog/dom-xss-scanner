@@ -1,4 +1,7 @@
-test/
+build/
+dist/
+docs/
+__pycache__/
 *.zip
 
 # Environment files

@@ -2,54 +2,44 @@
 <html lang="it">
 <head>
   <meta charset="utf-8">
-  <title>DOM XSS Scanner</title>
+  <title>DOM XSS</title>
   <link rel="stylesheet" href="panel.css">
 </head>
 <body>
-  <header class="bar">
-    <div class="stats">
-      <span><b id="c-find">0</b> finding</span>
-      <span><b id="c-high">0</b> con sintassi non neutralizzata</span>
-      <span><b id="c-src">0</b> sorgenti</span>
-      <span id="hooks" class="muted">Hook: in attesa</span>
-    </div>
+  <header>
+    <p class="count"><strong id="n-ok">0</strong> <span id="l-ok">confermati</span></p>
+    <button id="candidates" class="link" data-guide="candidates" aria-expanded="false" aria-controls="list-todo"></button>
     <div class="actions">
-      <button id="btn-probe" title="Ricarica la pagina con un marcatore innocuo in query e hash">Prova marcatore</button>
-      <button id="btn-reload" title="Ricarica la pagina saltando la cache">Ricarica</button>
-      <button id="btn-clear">Svuota</button>
-      <button id="btn-export">Esporta JSON</button>
+      <button data-guide="reload" data-cmd="reload">Ricarica</button>
+      <button id="verify-page" class="primary" data-guide="verify-page" data-cmd="verify-page">Verifica pagina</button>
+      <button id="clear" data-cmd="clear">Svuota</button>
+      <button id="export">Esporta</button>
+      <button id="guide-toggle" aria-pressed="false">Guida</button>
     </div>
+    <span id="version" title="Versione del plugin"></span>
   </header>
-
-  <div class="tools">
-    <nav class="tabs" role="tablist">
-      <button role="tab" id="tab-findings" aria-selected="true">Finding</button>
-      <button role="tab" id="tab-sources" aria-selected="false">Sorgenti</button>
-    </nav>
-    <label>Rischio minimo del sink
-      <select id="sev">
-        <option value="all">tutte</option>
-        <option value="medium">medio</option>
-        <option value="high">alto</option>
-        <option value="critical">critico</option>
-      </select>
-    </label>
-    <label><input type="checkbox" id="chk-high"> solo sintassi non neutralizzata</label>
-    <label title="Esegue 'debugger;' quando un valore controllabile arriva a un sink critico o alto. Serve il debugger aperto.">
-      <input type="checkbox" id="chk-pause"> ferma il debugger sul sink
-    </label>
+  <p id="banner" data-guide="banner" role="status" hidden></p>
+  <div id="progress" data-guide="progress" role="status" hidden>
+    <progress id="bar"></progress><span id="progress-text"></span><button data-cmd="stop">Ferma</button>
   </div>
-
-  <div id="banner" class="banner" hidden>
-    Gli hook non risultano attivi in questa pagina (CSP restrittiva o pagina speciale). Ricarica la pagina; se persiste, la CSP blocca lo script iniettato.
-  </div>
-  <div id="lost" class="banner" hidden>Connessione con l'estensione persa. Chiudi e riapri gli strumenti per sviluppatori.</div>
-
   <main>
-    <section id="view-findings"></section>
-    <section id="view-sources" hidden></section>
+    <section id="list-ok" aria-label="Flussi confermati"></section>
+    <section id="list-todo" aria-label="Altri flussi" hidden></section>
+    <button id="previous" class="link" aria-expanded="false" aria-controls="list-old" hidden></button>
+    <section id="list-old" aria-label="Flussi di altre pagine" hidden></section>
   </main>
-
+  <aside id="guide" aria-live="polite" hidden>
+    <ol id="guide-phases"></ol>
+    <p class="guide-title"><span class="mark" id="guide-n"></span><strong id="guide-title"></strong></p>
+    <p id="guide-text"></p>
+    <button id="guide-now" hidden>Torna al passo attuale</button>
+    <button id="guide-close">Chiudi guida</button>
+  </aside>
+  <div id="underline" hidden></div>
+  <svg id="connector" aria-hidden="true" hidden><path></path></svg>
+  <script src="../core/targets.js"></script>
+  <script src="../core/report.js"></script>
+  <script src="../core/guide.js"></script>
   <script src="panel.js"></script>
 </body>
 </html>

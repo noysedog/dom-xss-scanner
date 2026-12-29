@@ -1,213 +1,214 @@
-// ===============================
-// devtools/panel.js  (v2.0)
-// Il pannello parla solo con il background (le API tabs non sono
-// disponibili nelle pagine DevTools). Tutto il contenuto della pagina
-// ispezionata viene inserito con textContent: nessun innerHTML.
-// ===============================
+// Pannello DevTools. I dati della pagina entrano solo come testo, mai come HTML.
 (() => {
   'use strict';
 
-  const api = browser;
-  const $ = (s) => document.querySelector(s);
-  const SEV_ORDER = { low: 0, medium: 1, high: 2, critical: 3 };
-  const SEV_LABEL = { critical: 'critico', high: 'alto', medium: 'medio', low: 'basso' };
+  const $ = (id) => document.getElementById(id);
+  const VERSION = browser.runtime.getManifest().version;
+  const BANNERS = {
+    unsupported: 'Browser non supportato. Questo plugin funziona solo con Foxhound: qui non può rilevare nulla.',
+    inactive: 'Il tracciamento di Foxhound è disattivato (tainting.active in about:config): qui non viene rilevato nulla.',
+    unknown: 'Questa pagina non è ancora analizzata. Ricaricala; le pagine interne del browser non sono analizzabili.',
+    restored: 'La pagina è stata ripresa dalla memoria del browser: ricaricala per analizzarla.'
+  };
+  const ui = { listOpen: false, oldOpen: false, opened: new Set(), copied: new Set(), marked: new Set(), guide: false };
+  let snap = null;
+  $('version').textContent = 'v' + VERSION;
 
-  const MARKER = 'dxs9q"\'<i>x</i>';
-  const state = { drafts: new Map(), pendingRender: false, snap: null, view: 'findings', minSev: 'all', onlyHigh: false, open: new Set() };
+  const theme = (t) => { document.documentElement.dataset.theme = t === 'dark' ? 'dark' : 'light'; };
+  theme(browser.devtools.panels.themeName);
+  browser.devtools.panels.onThemeChanged.addListener(theme);
 
-  // ---------- tema ----------
-  const applyTheme = (t) => { document.documentElement.dataset.theme = t === 'dark' ? 'dark' : 'light'; };
-  applyTheme(api.devtools.panels.themeName);
-  api.devtools.panels.onThemeChanged.addListener(applyTheme);
+  const port = browser.runtime.connect({ name: 'panel' });
+  const cmd = (name, extra) => port.postMessage({ cmd: name, ...extra });
+  port.onMessage.addListener((m) => { if (m.type === 'state') { snap = m.state; render(); } });
+  port.onDisconnect.addListener(() => banner('Connessione con il plugin persa: chiudi e riapri gli strumenti per sviluppatori.'));
+  cmd('init', { tabId: browser.devtools.inspectedWindow.tabId });
 
-  // ---------- comunicazione ----------
-  const port = api.runtime.connect({ name: 'panel' });
-  port.postMessage({ cmd: 'init', tabId: api.devtools.inspectedWindow.tabId });
-  port.onMessage.addListener((m) => {
-    if (m.type === 'state') {
-      state.snap = m.state;
-      // non ridisegnare mentre l'utente sta scrivendo in un campo di prova
-      if (document.activeElement && document.activeElement.classList.contains('probe-in')) state.pendingRender = true;
-      else render();
-    }
-    else if (m.type === 'config') { $('#chk-pause').checked = !!m.pause; }
-  });
-  port.onDisconnect.addListener(() => { $('#lost').hidden = false; });
-  const cmd = (c, extra) => port.postMessage({ cmd: c, ...(extra || {}) });
-
-  // ---------- helper DOM ----------
   function h(tag, props, ...kids) {
     const el = document.createElement(tag);
-    if (props) {
-      for (const [k, v] of Object.entries(props)) {
-        if (v === false || v == null) continue;
-        if (k === 'class') el.className = v;
-        else if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
-        else el.setAttribute(k, v === true ? '' : v);
-      }
+    for (const [k, v] of Object.entries(props || {})) {
+      if (v == null || v === false) continue;
+      if (k.startsWith('on')) el.addEventListener(k.slice(2), v);
+      else el.setAttribute(k, v === true ? '' : v);
     }
-    for (const kid of kids.flat()) {
-      if (kid == null || kid === false) continue;
-      el.append(kid.nodeType ? kid : document.createTextNode(String(kid)));
-    }
+    el.append(...kids.flat().filter((x) => x != null && x !== false));
     return el;
   }
 
-  function copy(text) {
-    const done = () => {};
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text));
-    } else fallbackCopy(text);
+  function banner(text) { $('banner').textContent = text || ''; $('banner').hidden = !text; }
+
+  const fileOf = (w) => {
+    if (!w.url) return '';
+    try { const u = new URL(w.url); return (u.pathname.split('/').pop() || u.host) + ':' + w.line; } catch (e) { return w.url + ':' + w.line; }
+  };
+
+  // La riga utile è quella della pagina, non quella di uno script intermedio.
+  const shortPlace = (f) => { const c = DXSReport.caller(f); return c ? c.split('/').pop() : fileOf(f.where); };
+
+  // ---------- flussi ----------
+  function outcome(f) {
+    const pass = f.survived && f.survived.length ? ['   passano: ', h('b', null, f.survived.join(' '))] : [];
+    if (f.verdict === 'confirmed') return ['contesto: ' + f.context, ...pass];
+    if (f.verdict === 'blocked') return ['contesto: ' + f.context + '. Neutralizzato: i caratteri che servono non arrivano.', ...pass];
+    if (f.indirect && f.passed) return ['contesto: ' + f.context + '. I caratteri passano intatti. ' + DXSGuide.manualHint(f), ...pass];
+    if (f.tried) return ['contesto: ' + f.context + '. Il marcatore non ha dato conferma. ' + DXSGuide.manualHint(f)];
+    if (!f.verifiable) return ['contesto: ' + f.context + '. ' + DXSGuide.manualHint(f)];
+    return ['contesto: ' + f.context];
   }
-  function fallbackCopy(text) {
-    const ta = h('textarea', { style: 'position:fixed;opacity:0' });
-    ta.value = text;
-    document.body.append(ta);
-    ta.select();
-    try { document.execCommand('copy'); } catch (e) { /* ignore */ }
-    ta.remove();
+
+  // Per l'esportazione: tutti i dati, senza riduzioni.
+  function proof(f) {
+    const { source, sink, context, survived, param, pageUrl, proofUrl, where, steps, verdict } = f;
+    return JSON.stringify({ source, sink, context, survived, param, pageUrl, proofUrl, where, steps, verdict, value: f.parts.map((p) => p.text).join('') }, null, 2);
   }
 
-  const short = (s, n) => (s && s.length > n ? s.slice(0, n) + '…' : s || '');
-  const where = (u) => { try { const x = new URL(u); return x.pathname.split('/').pop() || x.host; } catch (e) { return u; } };
-
-  // ---------- rendering ----------
-  function render() {
-    const s = state.snap;
-    if (!s) return;
-    $('#banner').hidden = !s.hookFailed;
-
-    const high = s.findings.filter((f) => f.confidence === 'high').length;
-    $('#c-find').textContent = s.findings.length;
-    $('#c-high').textContent = high;
-    $('#c-src').textContent = s.sources.length;
-
-    const top = s.frames.find((f) => f.top);
-    const hk = $('#hooks');
-    if (top && top.hooks && top.hooks.active.length) {
-      hk.textContent = 'Hook attivi: ' + top.hooks.active.length +
-        (top.hooks.failed.length ? ' (non riusciti: ' + top.hooks.failed.join(', ') + ')' : '');
-    } else {
-      hk.textContent = 'Hook: in attesa';
+  async function copyText(text, button) {
+    let done = true;
+    try { await navigator.clipboard.writeText(text); } catch (e) {
+      const t = h('textarea'); t.value = text; document.body.append(t); t.select(); done = document.execCommand('copy'); t.remove();
     }
-
-    renderFindings();
-    renderSources();
+    button.textContent = done ? 'Copiato' : 'Copia non riuscita';
+    setTimeout(render, 900);
+    return done;
   }
-
-  function visibleFindings() {
-    const min = state.minSev === 'all' ? -1 : SEV_ORDER[state.minSev];
-    return state.snap.findings.filter((f) =>
-      SEV_ORDER[f.sink.severity] >= min && (!state.onlyHigh || f.confidence === 'high'));
-  }
-
-  function renderFindings() {
-    const root = $('#view-findings');
-    const list = visibleFindings();
-    root.replaceChildren();
-    if (!list.length) {
-      root.append(h('p', { class: 'empty' },
-        state.snap.findings.length
-          ? 'Nessun finding con questi filtri.'
-          : 'Nessun valore controllabile è arrivato a un sink. Naviga la pagina, usa i suoi controlli, oppure prova il marcatore. Se il marcatore non compare qui, di solito la pagina lo codifica o non lo usa.'));
-      return;
-    }
-    list.forEach((f) => root.append(row(f)));
-  }
+  const copy = async (f, button) => { if (await copyText(DXSReport.text(f), button)) ui.copied.add(f.id); };
+  const copyMarker = async (f, button) => {
+    const id = DXSTargets.newId();
+    if (!await copyText(DXSTargets.buildMarker(id), button)) return;
+    cmd('marker', { id: id });
+    ui.marked.add(f.id);
+    ui.marker = 'dxs' + id;
+  };
 
   function row(f) {
-    const sev = f.sink.severity;
-    const confirmed = f.confidence === 'high';
-    const canHl = f.element && f.element !== 'document';
-    const probeable = f.source.kind === 'location.search' || f.source.kind === 'location.hash';
-    const note = confirmed
-      ? 'Il valore preso da ' + f.source.kind + ' arriva a ' + f.sink.name + ' con caratteri speciali intatti (< > " \' = ( ) ...): la pagina non li neutralizza. È il segnale più forte che questo strumento può dare; resta da verificare che il codice venga eseguito.'
-      : 'Il testo preso da ' + f.source.kind + ' finisce in ' + f.sink.name + ', ma contiene solo caratteri innocui. È un flusso, non ancora una vulnerabilità: non sappiamo se la pagina sanifica. "Verifica con marcatore" lo controlla.';
-    return h('article', { class: 'row ' + (confirmed ? 'sev-' + sev : 'flowonly') },
-      h('div', { class: 'head' },
-        h('span', { class: 'tag ' + (confirmed ? 'confirmed' : 'flowtag') }, confirmed ? 'sintassi non neutralizzata' : 'solo flusso'),
-        h('span', { class: 'title' }, f.source.kind + ' → ' + f.sink.name),
-        h('span', { class: 'tag risk-' + sev, title: 'Pericolosità del sink in sé, non della pagina' }, 'sink: ' + SEV_LABEL[sev]),
-        f.count > 1 && h('span', { class: 'count' }, '×' + f.count),
-        !f.frame.top && h('span', { class: 'count' }, 'iframe ' + where(f.frameUrl))),
-      h('p', { class: 'note' }, note),
-      h('div', { class: 'flow' },
-        h('div', { class: 'seg src' }, h('small', null, 'Sorgente'), f.source.name + ' = ' + short(f.source.value, 80)),
-        h('div', { class: 'seg snk' }, h('small', null, 'Sink'), f.sink.name, h('small', null, where(f.where.replace(/:\d+:\d+$/, '')) + ':' + (f.where.match(/:(\d+):\d+$/) || [, '?'])[1])),
-        h('div', { class: 'seg dom' }, h('small', null, 'Elemento'), f.element || '—')),
-      h('pre', { class: 'excerpt' }, f.excerpt),
-      probeable && probeBox(f),
-      h('div', { class: 'btns' },
-        canHl && h('button', { onclick: () => cmd('highlight', { id: f.id, frameId: f.frameId }) }, 'Evidenzia nella pagina'),
-        h('button', { onclick: () => copy(JSON.stringify(f, null, 2)) }, 'Copia JSON')),
-      f.stack.length > 0 && h('details', {
-        open: state.open.has(f.gid),
-        ontoggle: (e) => { if (e.target.open) state.open.add(f.gid); else state.open.delete(f.gid); }
-      },
-        h('summary', null, 'Stack (' + f.stack.length + ')'),
-        h('ol', { class: 'stack' }, f.stack.map((st) => h('li', null, st.fn + ' — ' + st.url + ':' + st.line + ':' + st.col)))));
+    return h('article', { class: 'flow ' + f.verdict },
+      h('h2', null, h('span', { class: 'flowname' }, f.source + ' → ' + f.sink), h('span', { class: 'where', title: DXSReport.caller(f) ? 'Sink in ' + fileOf(f.where) : f.where.url }, shortPlace(f))),
+      h('p', { class: 'meta' }, outcome(f)),
+      h('p', { class: 'meta' }, f.pageUrl.replace(/[?#].*$/, ''), f.param ? ' · provato su ' + f.param : f.markerId && ' · marcatore incollato a mano'),
+      h('p', { class: 'str' }, f.parts.map((p) => (p.tainted ? h('mark', null, p.text) : p.text))),
+      h('div', { class: 'row' },
+        h('details', { open: ui.opened.has(f.id) && !ui.closed?.has(f.id), ontoggle: (e) => toggled(f.id, e.target.open) },
+          h('summary', { 'data-guide': 'path:' + f.id }, 'Percorso (' + DXSReport.steps(f).length + ' passaggi)'),
+          h('ol', null, DXSReport.steps(f).map((s) => h('li', null, s.op + (s.times > 1 ? ' ×' + s.times : '') + ' ', h('span', null, s.at))))),
+        f.current && f.verifiable && h('button', { 'data-guide': 'verify:' + f.id, disabled: !!snap.verifying, onclick: () => cmd('verify', { id: f.id }) }, f.tried ? 'Ripeti' : 'Verifica'),
+        f.current && !f.verifiable && h('button', { 'data-guide': 'marker:' + f.id, onclick: (e) => copyMarker(f, e.target) }, 'Copia marcatore'),
+        f.current && !f.verifiable && ui.marked.has(f.id) && h('span', { class: 'meta' }, 'negli appunti: ' + ui.marker),
+        f.current && /xhtml:/.test(f.path) && h('button', { onclick: () => cmd('highlight', { id: f.id }) }, 'Evidenzia'),
+        h('button', { 'data-guide': 'copy:' + f.id, onclick: (e) => copy(f, e.target) }, 'Copia report')));
   }
 
-  // Campo modificabile: imposta questa sorgente al valore scritto e ricarica la pagina.
-  function probeBox(f) {
-    const run = () => cmd('probe-source', { kind: f.source.kind, name: f.source.name, value: state.drafts.get(f.gid) || MARKER });
-    return h('div', { class: 'probe' },
-      h('label', null, 'Valore da provare su ' + f.source.kind + ' · ' + f.source.name),
-      h('div', { class: 'probe-row' },
-        h('input', {
-          type: 'text', class: 'probe-in', spellcheck: 'false', value: state.drafts.get(f.gid) || MARKER,
-          'aria-label': 'Valore da provare',
-          oninput: (e) => state.drafts.set(f.gid, e.target.value),
-          onkeydown: (e) => { if (e.key === 'Enter') run(); }
-        }),
-        h('button', { title: 'Imposta la sorgente a questo valore e ricarica la pagina', onclick: run }, 'Prova'),
-        h('button', {
-          title: 'Ripristina il marcatore innocuo',
-          onclick: (e) => { state.drafts.delete(f.gid); e.target.closest('.probe').querySelector('input').value = MARKER; }
-        }, 'Marcatore')));
+  ui.closed = new Set();
+  function toggled(id, open) {
+    if (open) { ui.opened.add(id); ui.closed.delete(id); } else if (ui.opened.has(id)) ui.closed.add(id);
+    guide();
   }
 
-  function renderSources() {
-    const root = $('#view-sources');
-    root.replaceChildren();
-    const src = state.snap.sources;
-    if (!src.length) { root.append(h('p', { class: 'empty' }, 'Nessuna sorgente rilevata: la pagina non ha query, hash, referrer, cookie o storage utili.')); return; }
-    root.append(h('table', null,
-      h('thead', null, h('tr', null, h('th', null, 'Tipo'), h('th', null, 'Nome'), h('th', null, 'Valore'), h('th', null, 'Frame'))),
-      h('tbody', null, src.map((s) => h('tr', null,
-        h('td', null, s.kind), h('td', null, s.name), h('td', { class: 'val' }, s.value), h('td', null, s.top ? 'principale' : where(s.frameUrl)))))));
+  function render() {
+    if (!snap) return;
+    const here = snap.flows.filter((f) => f.current);
+    const old = snap.flows.filter((f) => !f.current);
+    const ok = here.filter((f) => f.verdict === 'confirmed');
+    const rest = here.filter((f) => f.verdict !== 'confirmed');
+    const todo = rest.filter((f) => f.verdict === 'candidate' && !f.tried).length;
+    const tried = rest.length - todo;
+
+    banner(snap.status !== 'ok' ? BANNERS[snap.status] : snap.restored ? BANNERS.restored : '');
+    $('n-ok').textContent = ok.length;
+    $('l-ok').textContent = ok.length === 1 ? 'confermato' : 'confermati';
+    $('candidates').textContent = todo + ' da verificare' + (tried ? ' · ' + tried + ' già provati' : '');
+    $('candidates').disabled = !rest.length;
+    $('candidates').setAttribute('aria-expanded', String(ui.listOpen));
+
+    const v = snap.verifying;
+    $('progress').hidden = !v;
+    if (v) { $('bar').max = v.total; $('bar').value = v.done; $('progress-text').textContent = 'Prova ' + Math.min(v.done + 1, v.total) + ' di ' + v.total + ' · ' + v.name; }
+    $('verify-page').disabled = !!v || snap.leaving || snap.status !== 'ok' || !/^https?:/.test(snap.url);
+    $('clear').disabled = !!v;
+    $('export').disabled = !snap.flows.length;
+
+    const y = window.scrollY;
+    $('list-ok').replaceChildren(...(ok.length ? ok.map(row) : snap.status === 'ok'
+      ? [h('p', { class: 'empty' }, rest.length ? 'Nessun flusso confermato, per ora.' : 'Nessun dato controllabile dall\'esterno è arrivato a un punto pericoloso.')] : []));
+    $('list-todo').hidden = !ui.listOpen;
+    $('list-todo').replaceChildren(...rest.map(row));
+    const oldOk = old.filter((f) => f.verdict === 'confirmed').length;
+    $('previous').hidden = !old.length;
+    $('previous').textContent = 'Altre pagine visitate: ' + old.length + (old.length === 1 ? ' flusso' : ' flussi') + (oldOk ? ', ' + oldOk + (oldOk === 1 ? ' confermato' : ' confermati') : '');
+    $('previous').setAttribute('aria-expanded', String(ui.oldOpen));
+    $('list-old').hidden = !ui.oldOpen || !old.length;
+    $('list-old').replaceChildren(...old.map(row));
+    window.scrollTo(0, y);
+    guide();
   }
 
-  // ---------- eventi UI ----------
-  function setView(v) {
-    state.view = v;
-    $('#tab-findings').setAttribute('aria-selected', String(v === 'findings'));
-    $('#tab-sources').setAttribute('aria-selected', String(v === 'sources'));
-    $('#view-findings').hidden = v !== 'findings';
-    $('#view-sources').hidden = v !== 'sources';
+  // ---------- guida ----------
+  let lastTarget = null;
+  let lastShown = '';
+  let chosen = null;     // fase scelta a mano; null = passo attuale
+  let chosenOver = '';   // passo attuale al momento della scelta
+  function guide() {
+    const on = ui.guide && !!snap;
+    $('guide-toggle').setAttribute('aria-pressed', String(ui.guide));
+    $('guide').hidden = !on;
+    if (!on) { $('underline').hidden = true; $('connector').toggleAttribute('hidden', true); lastTarget = null; return; }
+    const state = { ...snap, flows: snap.flows.filter((f) => f.current) };
+    const now = DXSGuide.next(state, ui);
+    const nowKey = snap.url + '|' + now.title + '|' + now.target;
+    // Quando il lavoro avanza la guida torna da sola al passo attuale.
+    if (chosen !== null && chosenOver !== nowKey && !(now.target || '').startsWith('candidates')) chosen = null;
+    if (chosen === null) chosenOver = nowKey;
+    const s = chosen === null ? now : DXSGuide.at(chosen, state, ui);
+    const shown = JSON.stringify([s.phase, s.title, s.text]);
+    if (shown !== lastShown) {
+      lastShown = shown;
+      const focused = $('guide-phases').contains(document.activeElement);
+      $('guide-phases').replaceChildren(...s.phases.map((p, i) => h('li', null,
+        h('button', { 'aria-current': i === s.phase && 'step', onclick: () => choose(i) }, p))));
+      if (focused) $('guide-phases').children[s.phase].firstElementChild.focus();
+      $('guide-n').textContent = s.phase + 1;
+      $('guide-title').textContent = s.title;
+      $('guide-text').textContent = s.text;
+    }
+    $('guide-now').hidden = chosen === null;
+    const target = s.target && document.querySelector('[data-guide="' + CSS.escape(s.target) + '"]');
+    if (target && s.target !== lastTarget) target.scrollIntoView({ block: 'nearest' });
+    lastTarget = s.target;
+    point(target);
   }
-  $('#tab-findings').addEventListener('click', () => setView('findings'));
-  $('#tab-sources').addEventListener('click', () => setView('sources'));
-  $('#sev').addEventListener('change', (e) => { state.minSev = e.target.value; if (state.snap) renderFindings(); });
-  $('#chk-high').addEventListener('change', (e) => { state.onlyHigh = e.target.checked; if (state.snap) renderFindings(); });
-  $('#chk-pause').addEventListener('change', (e) => cmd('config', { pause: e.target.checked }));
-  $('#btn-clear').addEventListener('click', () => cmd('clear'));
-  $('#btn-reload').addEventListener('click', () => cmd('reload'));
-  $('#btn-probe').addEventListener('click', () => cmd('probe'));
-  $('#btn-export').addEventListener('click', () => {
-    if (!state.snap) return;
-    const out = { exported: new Date().toISOString(), version: '2.0.3', url: state.snap.url, findings: state.snap.findings, sources: state.snap.sources };
-    const url = URL.createObjectURL(new Blob([JSON.stringify(out, null, 2)], { type: 'application/json' }));
-    const a = h('a', { href: url, download: 'dom-xss-' + new Date().toISOString().slice(0, 10) + '.json' });
-    document.body.append(a);
-    a.click();
-    a.remove();
-    URL.revokeObjectURL(url);
+
+  function choose(phase) { chosen = phase; lastTarget = null; guide(); }
+
+  // Sottolinea il controllo e lo collega al riquadro con una linea.
+  function point(target) {
+    const r = target && target.getBoundingClientRect();
+    const g = $('guide').getBoundingClientRect();
+    const visible = !!r && r.width > 0 && r.bottom > 0 && r.top < window.innerHeight;
+    $('underline').hidden = !visible;
+    $('connector').toggleAttribute('hidden', !visible);
+    if (!visible) return;
+    Object.assign($('underline').style, { left: r.left + 'px', top: r.bottom + 1 + 'px', width: r.width + 'px' });
+    const x = r.left + r.width / 2, y = r.bottom + 4;
+    const gx = Math.max(g.left + 14, Math.min(x, g.right - 14));
+    const mid = (y + g.top) / 2;
+    $('connector').firstElementChild.setAttribute('d', g.top > y ? `M${gx} ${g.top}C${gx} ${mid} ${x} ${mid} ${x} ${y}` : '');
+  }
+
+  const setGuide = (on) => { ui.guide = on; browser.storage.local.set({ guide: on }); guide(); };
+  browser.storage.local.get({ guide: true }).then((c) => { ui.guide = c.guide; guide(); });
+
+  // ---------- comandi ----------
+  document.querySelectorAll('[data-cmd]').forEach((b) => b.addEventListener('click', () => cmd(b.dataset.cmd)));
+  $('candidates').addEventListener('click', () => { ui.listOpen = !ui.listOpen; render(); });
+  $('previous').addEventListener('click', () => { ui.oldOpen = !ui.oldOpen; render(); });
+  $('guide-toggle').addEventListener('click', () => setGuide(!ui.guide));
+  $('guide-now').addEventListener('click', () => choose(null));
+  $('guide-close').addEventListener('click', () => { setGuide(false); $('guide-toggle').focus(); });
+  $('export').addEventListener('click', () => {
+    const data = { version: VERSION, exported: new Date().toISOString(), flows: snap.flows.map((f) => JSON.parse(proof(f))) };
+    const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' }));
+    h('a', { href: url, download: 'dom-xss-' + data.exported.slice(0, 10) + '.json' }).click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
   });
-
-  document.addEventListener('focusout', (e) => {
-    if (state.pendingRender && e.target.classList && e.target.classList.contains('probe-in')) { state.pendingRender = false; setTimeout(render, 0); }
-  });
-
-  setView('findings');
+  window.addEventListener('scroll', guide, { passive: true });
+  window.addEventListener('resize', guide);
 })();

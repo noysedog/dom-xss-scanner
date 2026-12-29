@@ -1,35 +1,32 @@
-# DOM XSS Scanner 2.0
+# DOM XSS Scanner
 
-Estensione Firefox (Manifest v2) che segue i valori controllabili dall'utente
-(query, hash, path, referrer, window.name, cookie, storage, postMessage)
-fino ai sink pericolosi e mostra i risultati in un pannello DevTools.
+Pannello DevTools per trovare e verificare DOM XSS durante i test di sicurezza autorizzati.
 
-## Installazione (temporanea)
-1. `about:debugging#/runtime/this-firefox`
-2. "Carica componente aggiuntivo temporaneo" e scegli `manifest.json`.
-3. Apri una pagina, poi DevTools > scheda "DOM XSS".
+> **Dalla versione 3.0 il browser supportato è [Foxhound](https://github.com/SAP/project-foxhound), non più Firefox.**
 
-## Prova rapida
-`python3 -m http.server 8000` nella cartella del progetto e apri
-`http://localhost:8000/test/lab.html?name=Mario&t=1#benvenuto`.
-Attesi: innerHTML (hash), insertAdjacentHTML (query), setTimeout(stringa).
-Il pulsante "Invia postMessage" genera il terzo caso.
+## Installazione
 
-## Architettura
-- `page/page-script.js`: caricato anche come content script, espone il motore; `content/relay.js` lo inietta come `<script>` inline a document_start (esecuzione sincrona, prima degli script della pagina) e ripiega su `src` se la CSP blocca l'inline.
-- il motore: sources, sink, taint per valore, finding.
-- `background/background.js`: stato per tab, badge, hub verso il pannello.
-- `devtools/`: pannello (nessun innerHTML, nessun handler inline).
+1. Crea il pacchetto: `scripts/build.sh`
+2. In Foxhound apri `about:addons`, poi ingranaggio > "Installa componente aggiuntivo da file".
+3. Scegli il file `.xpi` nella cartella `dist/`.
 
-## Interpretare i finding
-- alta confidenza: il valore contiene metacaratteri (`< > " ' = ( )` ...) oppure il sink esegue codice.
-- solo riflesso: il testo compare nel sink ma senza sintassi pericolosa; verifica a mano.
-Un finding indica un flusso, non una vulnerabilità confermata: controlla sempre se la pagina sanifica.
+Il plugin resta installato anche dopo il riavvio. Per aggiornarlo installa il nuovo `.xpi` sopra il precedente.
 
-## Limiti noti
-- Non si possono agganciare i setter di `location` (href, assign, replace): navigazioni e open redirect via location non sono visibili. `window.open` sì.
-- Il taint è per sottostringa: trasformazioni pesanti del valore (hash, cifratura, slice corto) lo perdono.
-- Iframe same-origin creati dalla pagina hanno prototipi nuovi (il relay li aggancia se caricano un documento, non quando la pagina usa `contentWindow` direttamente).
-- `hookEval` (in `page-script.js`, oggetto CFG): sostituire `eval` rende indiretta ogni eval diretta; mettilo a `false` se un sito smette di funzionare.
-- Con CSP molto restrittive lo script iniettato può essere bloccato: il pannello mostra un avviso.
-- `$()` con stringa/selettore di jQuery non è agganciato (html/append/... sì).
+## Uso
+
+1. Apri il sito, poi DevTools > "DOM XSS".
+2. Segui la **Guida**: indica il prossimo passo e sottolinea il controllo da usare. Si attiva e disattiva dal pulsante omonimo.
+3. In primo piano ci sono solo i flussi confermati. Gli altri sono in "da verificare".
+
+La verifica ricarica la pagina e invia richieste al sito. Parte solo quando la chiedi tu: usala solo su sistemi che sei autorizzato a testare.
+
+## Test
+
+```
+node --test test/
+FOXHOUND=/percorso/foxhound test/run.py
+```
+
+## Licenza
+
+MIT
