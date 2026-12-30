@@ -6,19 +6,23 @@
   const MAX_TEXT = 1000000;
   const MAX_RANGES = 200;
 
-  // Sorgenti che un attaccante può controllare. auto: verificabili cambiando l'URL.
+  // Sorgenti che un attaccante può controllare. auto: 'query'/'hash'/'url' si verificano
+  // cambiando l'URL; 'message' inviando un postMessage. null: solo a mano.
   const WHOLE_URL = new Set(['location.href', 'document.documentURI', 'document.baseURI', 'document.URL', 'document.referrer']);
   const SOURCES = {
     'location.search': 'query', 'location.hash': 'hash',
     'location.href': 'url', 'document.documentURI': 'url', 'document.baseURI': 'url', 'document.URL': 'url',
     'location.pathname': null, 'document.referrer': null, 'window.name': null,
-    'MessageEvent': null, 'window.MessageEvent': null
+    'MessageEvent': 'message', 'window.MessageEvent': 'message'
   };
   // Valori che da soli non bastano: serve prima un modo per farli arrivare alla vittima.
   // Restano "da verificare" anche quando i caratteri passano intatti.
+  // postMessage: lo inviamo dal window della pagina, quindi event.origin resta quello della
+  // pagina e un handler che controlla l'origine passa comunque. Indiretto: mai 'confirmed'.
   const INDIRECT = new Set([
     'input.value', 'textarea.value', 'localStorage.getItem', 'sessionStorage.getItem', 'document.cookie',
-    'WebSocket.MessageEvent.data', 'XMLHttpRequest.response', 'XMLHttpRequest.response.json'
+    'WebSocket.MessageEvent.data', 'XMLHttpRequest.response', 'XMLHttpRequest.response.json',
+    'MessageEvent', 'window.MessageEvent'
   ]);
 
   const HTML = 'html', CODE = 'code', URL_ = 'url', SCRIPT_URL = 'script-url';

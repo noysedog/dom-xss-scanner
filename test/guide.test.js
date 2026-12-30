@@ -21,6 +21,10 @@ const CASES = [
   ['tutto fatto', state({ flows: [conf], pageVerified: true }), ui({ opened: new Set(['f2']), copied: new Set(['f2']) }), null]
 ];
 for (const [name, s, u, want] of CASES) test('Guida: ' + name, () => assert.equal(next(s, u).target, want));
+test('Guida: il suggerimento per postMessage parla di event.origin', () => {
+  const { manualHint } = require('../core/guide.js');
+  assert.match(manualHint({ source: 'MessageEvent', indirect: true }), /event\.origin/);
+});
 test('Guida: dopo la lettura di un caso manuale propone il marcatore, poi prosegue', () => {
   const f = { ...cand, source: 'input.value', indirect: true, verifiable: false };
   const s = state({ flows: [f], pageVerified: true });

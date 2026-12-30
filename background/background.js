@@ -80,7 +80,7 @@ function addFlow(tabId, frameId, msg) {
     param: f.markerId ? (s.job && f.markerId === s.job.id ? s.job.name : null) : old ? old.param : null,
     jobStart: s.job ? s.job.start : null,
     tried: !!f.markerId || !!(old && old.tried),
-    verifiable: !!f.auto && frameId === 0 && isWeb(pageUrl)
+    verifiable: isWeb(pageUrl) && !!f.auto && (f.auto === 'message' || frameId === 0)
   });
   update(tabId);
 }
@@ -139,10 +139,27 @@ async function load(tabId, url) {
 // Una nuova verifica riparte da zero: niente esiti o marcatori della precedente.
 function forget(s, page, flowId) {
   s.flows.forEach((f, key) => {
-    if (flowId ? f.id !== flowId : f.topPage !== page || !f.verifiable) return;
+    if (flowId ? f.id !== flowId : f.topPage !== page || !f.verifiable || f.auto === 'message') return;
     if (!flowId && f.param) s.flows.delete(key);
     else s.flows.set(key, { ...f, verdict: 'candidate', tried: false, markerId: null, survived: null, passed: false, param: null, proofUrl: null });
   });
+}
+
+const originOf = (url) => { try { return new URL(url).origin; } catch (e) { return null; } };
+
+// Porta la scheda sulla pagina del flusso se non ci è già: il listener della pagina
+// dev'essere registrato prima di ricevere il messaggio.
+async function ensureLoaded(tabId, base) {
+  const now = (await browser.tabs.get(tabId)).url;
+  if (pageOf(now) !== pageOf(base)) await load(tabId, base);
+}
+
+// Invia un postMessage al frame del flusso, col marcatore della prova in corso.
+async function postMessageTarget(tabId, t, marker) {
+  const value = DXSMessages.buildMessage(t.shape, marker);
+  const asObject = value !== null && typeof value === 'object';
+  const payload = asObject ? JSON.stringify(value) : value;
+  await browser.tabs.sendMessage(tabId, { kind: 'postmessage', payload: payload, asObject: asObject, origin: t.origin }, { frameId: t.frameId || 0 }).catch(() => {});
 }
 
 async function verify(tabId, base, targets, flowId) {
@@ -153,6 +170,8 @@ async function verify(tabId, base, targets, flowId) {
   forget(s, pageOf(base), flowId);
   const flow = () => Array.from(s.flows.values()).find((f) => f.id === flowId);
   try {
+    let dirty = false;   // l'URL è stato sporcato con un marcatore e va ripulito alla fine
+    let primed = false;
     for (const t of targets) {
       if (job.stop) break;
       const name = t.where + ': ' + t.name;
@@ -160,7 +179,13 @@ async function verify(tabId, base, targets, flowId) {
       job.name = name;
       update(tabId);
       job.id = DXSTargets.newId();
-      await load(tabId, DXSTargets.apply(base, t, DXSTargets.buildMarker(job.id)));
+      if (t.kind === 'message') {
+        if (!primed) { await ensureLoaded(tabId, base); primed = true; }
+        await postMessageTarget(tabId, t, DXSTargets.buildMarker(job.id));
+      } else {
+        dirty = true;
+        await load(tabId, DXSTargets.apply(base, t, DXSTargets.buildMarker(job.id)));
+      }
       await wait(SETTLE);
       job.done++;
       if (flowId && (!flow() || flow().verdict === 'confirmed')) break;
@@ -169,7 +194,7 @@ async function verify(tabId, base, targets, flowId) {
       if (!flowId) s.verified.add(pageOf(base));
       s.flows.forEach((f) => { if (flowId ? f.id === flowId : f.verifiable && pageOf(f.pageUrl) === pageOf(base)) f.tried = true; });
     }
-    await load(tabId, base);
+    if (dirty) await load(tabId, base);
   } catch (e) {
     // scheda chiusa durante la verifica
   } finally {
@@ -190,6 +215,10 @@ function command(tabId, m) {
   if (m.cmd === 'marker') s.manualId = m.id;
   if (m.cmd === 'verify' && flow && flow.verifiable) {
     const base = DXSTargets.clean(flow.pageUrl);
+    if (flow.auto === 'message') {
+      const targets = DXSMessages.postTargets(flow).map((t) => ({ ...t, frameId: flow.frameId, origin: originOf(flow.pageUrl) }));
+      return verify(tabId, base, targets, flow.id);
+    }
     return verify(tabId, base, DXSTargets.forFlow(base, flow, MAX_TARGETS_FLOW), flow.id);
   }
   if (m.cmd === 'stop' && s.job) s.job.stop = true;

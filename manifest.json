@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "DOM XSS Scanner",
-  "version": "3.0.1",
+  "version": "3.1.0",
   "description": "Pannello DevTools per Foxhound: trova e verifica i flussi DOM XSS.",
   "browser_specific_settings": {
     "gecko": {
@@ -14,7 +14,7 @@
   "permissions": ["tabs", "storage", "<all_urls>"],
   "devtools_page": "devtools/devtools.html",
   "browser_action": { "default_title": "DOM XSS Scanner", "default_icon": "icons/icon.svg" },
-  "background": { "scripts": ["core/targets.js", "background/background.js"], "persistent": true },
+  "background": { "scripts": ["core/targets.js", "core/messages.js", "background/background.js"], "persistent": true },
   "content_scripts": [
     {
       "matches": ["<all_urls>"],

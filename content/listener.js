@@ -67,7 +67,13 @@
 
   // Evidenzia per qualche secondo l'elemento di un flusso.
   browser.runtime.onMessage.addListener((msg) => {
-    if (!msg || msg.kind !== 'highlight') return;
+    if (!msg) return;
+    if (msg.kind === 'postmessage') {
+      // Stringa nel detail: evita i problemi Xray sugli oggetti tra i due mondi.
+      try { window.dispatchEvent(new CustomEvent('__dxsPost', { detail: JSON.stringify({ payload: msg.payload, asObject: msg.asObject, origin: msg.origin }) })); } catch (e) { /* ignora */ }
+      return;
+    }
+    if (msg.kind !== 'highlight') return;
     try {
       const ns = (p) => (p === 'xhtml' ? 'http://www.w3.org/1999/xhtml' : null);
       const el = document.evaluate(msg.path.replace(/\/$/, ''), document, ns, 9, null).singleNodeValue;

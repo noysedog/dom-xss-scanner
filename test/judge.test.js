@@ -82,11 +82,17 @@ test('il percorso va dalla sorgente al sink, con la riga dello script', () => {
   assert.deepEqual(f.where, { url: 'https://t/app.js', line: 3, col: 1 });
 });
 test('sorgenti indirette: visibili, mai confermate', () => {
-  for (const s of ['input.value', 'localStorage.getItem', 'document.cookie', 'WebSocket.MessageEvent.data']) {
+  for (const s of ['input.value', 'localStorage.getItem', 'document.cookie', 'WebSocket.MessageEvent.data', 'MessageEvent', 'window.MessageEvent']) {
     const [f] = judge(report('innerHTML', s, [[M]]), {});
     assert.deepEqual([f.verdict, f.passed, f.indirect], ['candidate', true, true]);
   }
   assert.equal(verdict('innerHTML', [['dxsab12"ab12']], 'input.value'), 'blocked');
+});
+test('MessageEvent: verificabile via postMessage ma mai confermato', () => {
+  const [f] = judge(report('innerHTML', 'MessageEvent', [[M]]), {});
+  assert.equal(f.auto, 'message');     // il marcatore parte via postMessage
+  assert.equal(f.indirect, true);      // ma l'origine va controllata a mano
+  assert.deepEqual([f.verdict, f.passed], ['candidate', true]);
 });
 test('un marcatore incollato a mano vale come quello nell\'URL', () => {
   assert.equal(judge(report('innerHTML', 'window.name', [[M]]), {})[0].verdict, 'confirmed');

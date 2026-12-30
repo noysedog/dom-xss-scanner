@@ -14,7 +14,9 @@
   const INPUT = 'Il valore lo scrive chi usa la pagina: da solo è un self-XSS. Cerca se il campo si può riempire da un link, per esempio con un parametro.';
   const STORED = 'Il valore è salvato nel browser: cerca dove viene scritto e se un link o un messaggio può deciderlo.';
   const REMOTE = 'Il valore arriva dal server: cerca se un altro utente o un parametro della richiesta può deciderlo.';
+  const ORIGIN = 'Inviato dal window della pagina, quindi event.origin è quello della pagina: un vero attaccante posta da un altro dominio. Controlla come l\'handler tratta event.origin.';
   const INDIRECT = {
+    'MessageEvent': ORIGIN, 'window.MessageEvent': ORIGIN,
     'input.value': INPUT, 'textarea.value': INPUT,
     'localStorage.getItem': STORED, 'sessionStorage.getItem': STORED, 'document.cookie': STORED,
     'WebSocket.MessageEvent.data': REMOTE, 'XMLHttpRequest.response': REMOTE, 'XMLHttpRequest.response.json': REMOTE

@@ -54,7 +54,14 @@ CASES = {
     "location_checked": ("?x=" + quote("/home"), "if(v[0]==='/')location.hash=v;else o.textContent='no'", "none"),
     "window_name": ("", "if(!window.name)window.name='<i>n</i>';o.innerHTML=window.name", "candidate"),
     "post_message": ("", "addEventListener('message',function(e){o.innerHTML=e.data.h});postMessage({h:'<i>m</i>'},'*')", "candidate"),
-    "message_marker": ("", "addEventListener('message',function(e){o.innerHTML=e.data});postMessage('dxszz99\"\\'<>`zz99','*')", "confirmed"),
+    "message_marker": ("", "addEventListener('message',function(e){o.innerHTML=e.data});postMessage('dxszz99\"\\'<>`zz99','*')", "candidate"),
+    # pmv_: la verifica postMessage parte dal pannello; la pagina si auto-invia un valore innocuo
+    # così il flusso compare, poi verify() posta le forme col marcatore. Mai "confirmed" (indiretto).
+    "pmv_string": ("", "addEventListener('message',function(e){if(typeof e.data==='string')o.innerHTML=e.data});postMessage('ciao','*')", "candidate"),
+    "pmv_object": ("", "addEventListener('message',function(e){if(e.data&&e.data.html)o.innerHTML=e.data.html});postMessage({html:'ciao'},'*')", "candidate"),
+    "pmv_json": ("", "addEventListener('message',function(e){try{var d=JSON.parse(e.data);if(d.html)o.innerHTML=d.html}catch(_){}});postMessage(JSON.stringify({html:'ciao'}),'*')", "candidate"),
+    "pmv_origin": ("", "addEventListener('message',function(e){if(e.origin!==location.origin)return;if(typeof e.data==='string')o.innerHTML=e.data});postMessage('ciao','*')", "candidate"),
+    "pmv_foreign": ("", "addEventListener('message',function(e){if(e.origin!=='https://evil.example')return;o.innerHTML=e.data});postMessage('ciao','*')", "none"),
     "stale_marker": ("", "window.name='dxsold1\"\\'<>`old1';o.innerHTML=window.name", "candidate"),
     "stale_url": ("?x=dxsold1%22%3Cold1", "o.innerHTML=v", "confirmed"),
     "prefix": ("?x=ID-12", "if(v.indexOf('ID-')===0)o.innerHTML=v", "confirmed"),
@@ -185,6 +192,8 @@ class Browser:
     def run(self, name):
         query, _, expected = CASES[name][:3]
         path = f"/{name}"
+        if name.startswith("pmv_"):
+            return self.run_message(name, path, expected)
         self.server.cmd = {"cmd": "marker", "id": "zz99"}   # come se l'utente avesse copiato questo marcatore
         time.sleep(.25)
         self.call("WebDriver:Navigate", {"url": f"http://127.0.0.1:{self.port}{path}{query}"})
@@ -208,6 +217,30 @@ class Browser:
         # Il flusso deve comparire già alla prima visita, non solo con il marcatore.
         if expected != "none" and not passive:
             note += " non visto alla prima visita"
+        return name, expected, got, note.strip()
+
+    def run_message(self, name, path, expected):
+        """Verifica un flusso postMessage: naviga, attende il flusso, lancia verify sul singolo flusso."""
+        self.call("WebDriver:Navigate", {"url": f"http://127.0.0.1:{self.port}{path}"})
+        self.until(lambda s: s.get("status") == "ok" and not s.get("leaving"), 5)
+        page = lambda s: [f for f in s.get("flows", []) if urlsplit(f["pageUrl"]).path.startswith(path)]
+        self.until(lambda s: page(s), 4)
+        flows = page(self.server.state)
+        note = ""
+        if not flows:
+            return name, expected, "none", note
+        fid = flows[0]["id"]
+        self.server.cmd = {"cmd": "verify", "id": fid}
+        if not self.until(lambda s: s.get("verifying"), 4) or not self.until(lambda s: not s.get("verifying"), 30):
+            note = "verifica non completata"
+        f = next((x for x in page(self.server.state) if x["id"] == fid), None)
+        got = f["verdict"] if f else "none"
+        if got == "confirmed":
+            note += " confermato per postMessage (deve restare candidate)"
+        if expected == "candidate" and f and not f.get("passed"):
+            note += " il marcatore non è passato in verifica"
+        if expected == "candidate" and f and not f.get("param"):
+            note += " non risulta provato"
         return name, expected, got, note.strip()
 
     def close(self):

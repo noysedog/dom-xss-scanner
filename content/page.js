@@ -5,9 +5,21 @@
 (() => {
   'use strict';
 
+  if (typeof String.tainted !== 'function') return;
+
+  // content/listener.js (mondo isolato) ci ordina di inviare un postMessage. Lo facciamo da qui,
+  // così parte dal window della pagina: event.origin resta quello della pagina e il dato è un
+  // oggetto nativo della pagina. Il payload arriva come stringa (niente Xray sugli oggetti).
+  window.addEventListener('__dxsPost', (ev) => {
+    try {
+      const d = JSON.parse((ev.wrappedJSObject || ev).detail);
+      window.postMessage(d.asObject ? JSON.parse(d.payload) : d.payload, d.origin || '*');
+    } catch (e) { /* ignora */ }
+  }, true);
+
   const bridge = window.__dxsBridge;
   delete window.__dxsBridge;
-  if (typeof bridge !== 'function' || typeof String.tainted !== 'function') return;
+  if (typeof bridge !== 'function') return;
 
   const apply = Reflect.apply;
   const describe = Object.getOwnPropertyDescriptor;
