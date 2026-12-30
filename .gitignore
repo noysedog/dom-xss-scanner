@@ -22,3 +22,7 @@ Thumbs.db
 # Sublime Text
 *.sublime-*
 
+
+# Claude Code (note e impostazioni locali)
+.claude/
+CLAUDE.local.md
